@@ -1,0 +1,3422 @@
+{
+  "name": "Whatsapp Chatbot - Safe Version",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "// SAFE NORMALIZATION - Webhook (Twilio form-urlencoded)\n\nconst items = $input.all();\n\nconst normalized = items.map(item => {\n  try {\n    const data = item.json;\n\n    // Twilio webhook sends data inside body\n    const source = data.body || {};\n\n    const numMedia = parseInt(source.NumMedia || source.numMedia || '0');\n\n    const result = {\n      json: {\n        // Preserve original\n        _original: data,\n        _format: 'webhook',\n\n        // Normalized fields\n        Body: source.Body || '',\n        From: source.From || '',\n        To: source.To || '',\n        MessageSid: source.MessageSid || source.SmsMessageSid || '',\n        AccountSid: source.AccountSid || '',\n        NumMedia: numMedia,\n        MessageType: numMedia > 0 ? 'media' : 'text',\n        WaId: (source.From || '').replace(/^whatsapp:\\+?/, ''),\n        MediaUrl0: source.MediaUrl0 || '',\n        NumSegments: parseInt(source.NumSegments || '1'),\n        SmsStatus: source.SmsStatus || 'received',\n\n        // Twilio idempotency token (very useful)\n        TwilioIdempotencyToken: data.headers?.['i-twilio-idempotency-token'] || ''\n      },\n      binary: item.binary || {}\n    };\n\n    console.log(`Normalized message: ${result.json.MessageSid}`);\n    return result;\n\n  } catch (error) {\n    console.error('Normalization error:', error.message);\n    return item;\n  }\n});\n\nreturn normalized;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1184,
+        864
+      ],
+      "id": "ef9be593-fce8-4af3-a3f5-3d8162062027",
+      "name": "Normalize Twilio Data",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "jsCode": "// PERSISTENT DEDUPLICATION using n8n static data (Webhook version)\n\nconst items = $input.all();\nconst staticData = $getWorkflowStaticData('global');\n\nif (!staticData.seenMessages) {\n  staticData.seenMessages = {};\n}\n\n// Clean entries older than 1 hour\nconst oneHourAgo = Date.now() - (60 * 60 * 1000);\nfor (const id in staticData.seenMessages) {\n  if (staticData.seenMessages[id] < oneHourAgo) {\n    delete staticData.seenMessages[id];\n  }\n}\n\nconst unique = [];\n\nfor (const item of items) {\n\n  // 🔥 IMPORTANT: Twilio webhook sends fields inside body\n  const body = item.json.body || {};\n\n  const msgId =\n    body.SmsMessageSid ||\n    body.MessageSid ||\n    '';\n\n  if (!msgId) {\n    console.log('⚠️ No MessageSid - passing through');\n    unique.push(item);\n    continue;\n  }\n\n  if (staticData.seenMessages[msgId]) {\n    console.log(`⛔ DUPLICATE SKIPPED: ${msgId}`);\n    continue;\n  }\n\n  staticData.seenMessages[msgId] = Date.now();\n  console.log(`✅ PROCESSING: ${msgId}`);\n  unique.push(item);\n}\n\nreturn unique;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -992,
+        864
+      ],
+      "id": "4dd5b4c8-f44e-4d45-9b53-2067b1db0ff5",
+      "name": "Deduplication",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7231fc5f-3a8d-40ac-845a-cf34df20d79b",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json.NumMedia }}",
+              "rightValue": "={{ 0 }}",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            },
+            {
+              "id": "d462474a-11e0-4f41-a6df-c616da92dc9e",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json.MessageType }}",
+              "rightValue": "image",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -768,
+        864
+      ],
+      "id": "bbfd948c-4a15-4ad1-b4a2-d3c44f17589a",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -512,
+        448
+      ],
+      "id": "c08e9a92-3740-49be-b906-b2294fea772f",
+      "name": "Loop Over Items"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.MediaUrl0 }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "twilioApi",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "image"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -320,
+        592
+      ],
+      "id": "b5d27176-9cef-4d41-a2b6-d1d3705fa0b1",
+      "name": "HTTP Request",
+      "executeOnce": true,
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e1b27e11-5d37-42f7-966e-406f83792514",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json._original.body.MessageType }}",
+              "rightValue": "audio",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "24576f22-ab58-4e53-bce4-3317a4ff2377",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json._original.body.NumMedia }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -512,
+        1296
+      ],
+      "id": "43225175-3d91-4035-830f-3dbb2106e5bc",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        -224,
+        944
+      ],
+      "id": "816f284f-010d-4e90-b97f-eabc552e9d1d",
+      "name": "Loop Over Items1"
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.MediaUrl0 }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "twilioApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        1040
+      ],
+      "id": "f9665daf-7020-45a2-bd68-2cb58aec9f33",
+      "name": "HTTP Request1",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.MediaUrl0 }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "twilioApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        272,
+        1376
+      ],
+      "id": "a8a23676-3659-4244-90e1-798281a70d98",
+      "name": "HTTP Request2",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        64,
+        1360
+      ],
+      "id": "dd2d322e-1994-46fc-954e-89f0df45f7a2",
+      "name": "Loop Over Items2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nconst updatedItems = items.map((item, index) => {\n  // Try to access the mime type safely\n  item.json._mime =\n    item.json.media && Array.isArray(item.json.media) && item.json.media[index]\n      ? item.json.media[index].contentType || \"audio/ogg\"\n      : \"audio/ogg\";\n  // Safely access binary data\n  item.json._b64 =\n    item.binary && item.binary.file && item.binary.file.data\n      ? item.binary.file.data\n      : null;\n  return item;\n});\n\nreturn updatedItems;\n\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        944
+      ],
+      "id": "435c2415-af87-4540-9ba0-8291e61833a9",
+      "name": "Code in JavaScript1",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "operation": "analyze",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-pro",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-pro"
+        },
+        "inputType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        432,
+        1040
+      ],
+      "id": "1affa392-70a2-43b1-bbd3-36e10e037744",
+      "name": "Analyze audio",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-pro",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-pro"
+        },
+        "inputType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        432,
+        864
+      ],
+      "id": "9c818047-f4fa-4b9f-9809-6931fd6765f4",
+      "name": "Transcribe a recording",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.0-flash",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.0-flash"
+        },
+        "inputType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        496,
+        1264
+      ],
+      "id": "bf4c5cc1-2039-4e49-9fb7-d45b3366a59a",
+      "name": "Transcribe a recording1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "video",
+        "operation": "analyze",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-pro",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-pro"
+        },
+        "inputType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        496,
+        1488
+      ],
+      "id": "240c7a68-bd05-4719-b5cf-f3ba7d75d8ad",
+      "name": "Analyze video",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "image",
+        "operation": "analyze",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-flash",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-flash"
+        },
+        "inputType": "binary",
+        "binaryPropertyName": "image",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        -96,
+        448
+      ],
+      "id": "2fc94b12-b811-4aa5-a961-e10f4d5ca631",
+      "name": "Analyze an image",
+      "executeOnce": true,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        80,
+        1888
+      ],
+      "id": "498c7ef4-929d-47ff-9424-0ab439373cc2",
+      "name": "Loop Over Items3"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e1b27e11-5d37-42f7-966e-406f83792514",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json._original.body.MessageType }}",
+              "rightValue": "video",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "24576f22-ab58-4e53-bce4-3317a4ff2377",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json._original.body.NumMedia }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -192,
+        1648
+      ],
+      "id": "61e70b64-4f01-478f-ba0e-532703b1f890",
+      "name": "If2"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2928,
+        1952
+      ],
+      "id": "847157b5-eb2f-4901-a946-e16310b7dd21",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        4032,
+        2528
+      ],
+      "id": "69398f5f-fcb6-4fab-a47d-75f98d9a1b5c",
+      "name": "Get a document in Google Docs",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        4032,
+        2720
+      ],
+      "id": "5b5d8041-62eb-41f2-9c14-1af66f15fb84",
+      "name": "Get a document in Google Docs1",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        4032,
+        2944
+      ],
+      "id": "e4cd8db3-ca3d-47a8-b09b-71f58ce1de0b",
+      "name": "Get a document in Google Docs2",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Filter1').item.json.data[1].data.to }}",
+        "to": "={{ $('Filter1').item.json.data[1].data.from }}",
+        "toWhatsapp": true,
+        "message": "={{ $('Code in JavaScript').item.json.clean_message }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3744,
+        1552
+      ],
+      "id": "e3658e91-b96d-48f5-b8dd-ea7dabbf5d55",
+      "name": "Send an SMS/MMS/WhatsApp message",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction normalizeNumber(v) {\n  if (v == null) return v;\n  return String(v).trim().replace(/^whatsapp:/i, '').replace(/\\s+/g, '');\n}\n\nfunction isFromKey(k) { return k === 'From' || k === 'from'; }\nfunction isToKey(k)   { return k === 'To'   || k === 'to';   }\n\n// Deep clone + normalize + capture first From/To we encounter\nfunction deepNormalize(value, capture) {\n  if (Array.isArray(value)) {\n    return value.map(v => deepNormalize(v, capture));\n  }\n  if (value && typeof value === 'object') {\n    const out = {};\n    for (const [k, v] of Object.entries(value)) {\n      if (isFromKey(k)) {\n        const nv = normalizeNumber(v);\n        if (!capture.from && nv) capture.from = nv;\n        out[k] = nv;\n      } else if (isToKey(k)) {\n        const nv = normalizeNumber(v);\n        if (!capture.to && nv) capture.to = nv;\n        out[k] = nv;\n      } else {\n        out[k] = deepNormalize(v, capture);\n      }\n    }\n    return out;\n  }\n  // primitives\n  return value;\n}\n\nconst outItems = items.map(item => {\n  const capture = { from: null, to: null };\n  const normalizedJson = deepNormalize(item.json ?? {}, capture);\n\n  // Also set canonical top-level keys so downstream nodes can use {{$json.From}} / {{$json.To}}\n  if (capture.from) normalizedJson.From = capture.from;\n  if (capture.to)   normalizedJson.To   = capture.to;\n\n  return {\n    ...item,           // keep binary, pairedItem, etc.\n    json: normalizedJson,\n  };\n});\n\nreturn outItems;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        544,
+        544
+      ],
+      "id": "45519054-f135-4ab1-96a9-020003f7e7f1",
+      "name": "Code in JavaScript3",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter1').item.json.data[1].From }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter1').item.json.data[1].To }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('Code in JavaScript').item.json.clean_message }}"
+            },
+            {
+              "name": "handover",
+              "value": "={{ $('If3').item.json.handover }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3968,
+        1552
+      ],
+      "id": "c3cbd1f5-7d40-4024-8ea8-41217f2a2ffc",
+      "name": "HTTP Request3"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2928,
+        1376
+      ],
+      "id": "a48cf54f-bbfc-4d7e-9371-c622b6930a6a",
+      "name": "Google Gemini Chat Model2",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3088,
+        1456
+      ],
+      "id": "cb74cc60-1724-4241-966c-31f32dbe6694",
+      "name": "Get a document in Google Docs6",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3312,
+        1536
+      ],
+      "id": "abcdd21a-cdbb-47b5-8d98-ad9dc0d85343",
+      "name": "Get a document in Google Docs7",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3200,
+        1520
+      ],
+      "id": "1298a297-402d-41fc-9f75-0a99578f84c9",
+      "name": "Get a document in Google Docs8",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(({ json }) => {\n  const raw = String(json.output ?? \"\");\n\n  // 1) Strip code fences like ```json ... ```\n  let cleaned = raw.trim()\n    .replace(/^```[a-z]*\\s*/i, \"\")\n    .replace(/```$/i, \"\")\n    .trim();\n\n  // 2) Extract JSON block {...}\n  const first = cleaned.indexOf(\"{\");\n  const last  = cleaned.lastIndexOf(\"}\");\n  if (first !== -1 && last !== -1 && last > first) {\n    cleaned = cleaned.slice(first, last + 1);\n  }\n\n  // 3) Normalize curly quotes → straight quotes\n  cleaned = cleaned\n    .replace(/\\u201C|\\u201D/g, '\"')\n    .replace(/\\u2018|\\u2019/g, \"'\");\n\n  // -------- Try JSON parse --------\n  let obj = {};\n  try {\n    obj = JSON.parse(cleaned);\n  } catch {\n    // Fallback A: Parse summary + reply manually\n    const m = cleaned.match(/\"summary\"\\s*:\\s*\"([\\s\\S]*?)\"\\s*,\\s*\"reply\"\\s*:\\s*\"([\\s\\S]*?)\"/i);\n    if (m) {\n      obj = { summary: m[1], reply: m[2] };\n    } else {\n      // Fallback B\n      const sm = cleaned.match(/summary\\s*:\\s*([\\s\\S]*?)\\n/i);\n      const rm = cleaned.match(/reply\\s*:\\s*([\\s\\S]*)$/i);\n      obj = { \n        summary: sm ? sm[1].trim() : \"\", \n        reply: rm ? rm[1].trim() : String(raw) \n      };\n    }\n  }\n\n  // -------- Extract fields (NEW: supports handover) --------\n  let summary      = String(obj.summary ?? \"\").trim();\n  let reply        = String(obj.reply   ?? \"\").trim();\n  let handover     = Boolean(obj.handover); // <–– REQUIRED\n  let intent       = obj.intent ?? null;\n  let confidence   = obj.confidence ?? null;\n  let handover_reason = obj.handover_reason ?? null;\n\n  // -------- Reply formatting --------\n  reply = reply\n    .replace(/\\\\n/g, \"\\n\")\n    .replace(/\\r\\n/g, \"\\n\")\n    .replace(/:\\s*•\\s*/g, \":\\n\\n• \")\n    .replace(/\\s+•\\s*/g, \"\\n• \")\n    .replace(/[ \\t]+\\n/g, \"\\n\")\n    .replace(/\\n{3,}/g, \"\\n\\n\")\n    .trim();\n\n  if (reply.length > 1600) reply = reply.slice(0, 1600);\n\n  return {\n    json: {\n      summary,\n      reply,\n      handover,\n      handover_reason,\n      intent,\n      confidence\n    }\n  };\n});\n\nreturn items;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3232,
+        1216
+      ],
+      "id": "5dd6ba1b-83d9-4d9d-b69b-a3a862b2f09d",
+      "name": "Code in JavaScript5"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5a24403f-29f5-41a1-99ff-d50a9c7db9f3",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json.MessageType }}",
+              "rightValue": "=image",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        2704,
+        1216
+      ],
+      "id": "4e28a8e4-20ac-4da3-91c0-fbedee8f3a05",
+      "name": "Filter"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "871ab397-9c59-4150-a96d-547fff357413",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json.MessageType }}",
+              "rightValue": "text",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        2752,
+        1696
+      ],
+      "id": "c0a6ad09-7b06-4dd2-9a86-ad4918e2eb71",
+      "name": "Filter1"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        2272,
+        944
+      ],
+      "id": "c1c6e94a-9c33-4f9b-bcf9-87187ca170a0",
+      "name": "Aggregate"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f3d861a8-918d-432f-96ce-11054c8377b1",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json.From }}",
+              "rightValue": "whatsapp:+YOUR_TWILIO_WHATSAPP_NUMBER",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        -960,
+        1488
+      ],
+      "id": "2e34e87b-99c9-4a18-8d61-a4563be21385",
+      "name": "Filter2"
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Filter').item.json.data[0].data[0].to }}",
+        "to": "={{ $('Filter').item.json.data[0].data[0].from }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.reply }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3696,
+        1104
+      ],
+      "id": "e2d12544-0256-432e-92ba-8d41c2f5bca2",
+      "name": "Send an SMS/MMS/WhatsApp message1",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter').item.json.data[0].data[0].from }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter').item.json.data[0].data[0].to }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('Code in JavaScript5').item.json.reply }}"
+            },
+            {
+              "name": "handover",
+              "value": "={{ $('If4').item.json.handover }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3920,
+        1104
+      ],
+      "id": "e33c32b0-9af9-40dc-943f-feecd48f4ca8",
+      "name": "HTTP Request5"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction cleanNumber(v) {\n  return String(v || \"\")\n    .replace(/^whatsapp:/i, \"\") // remove whatsapp:\n    .replace(/\\s+/g, \"\")        // remove spaces just in case\n    .trim();\n}\n\nconst updatedItems = items.map((item) => {\n  const j = item.json || {};\n  const data = j.data || {};\n\n  // Read raw numbers (from Twilio payload or existing fields)\n  const rawFrom = data.from ?? j.From ?? j.from ?? \"\";\n  const rawTo   = data.to   ?? j.To   ?? j.to   ?? \"\";\n\n  // Clean them\n  const cleanFrom = cleanNumber(rawFrom);\n  const cleanTo   = cleanNumber(rawTo);\n\n  // Overwrite inside data as well\n  const newData = {\n    ...data,\n    from: cleanFrom,\n    to: cleanTo,\n  };\n\n  return {\n    ...item,\n    json: {\n      ...j,\n      data: newData, // cleaned nested fields\n      From: cleanFrom,\n      To: cleanTo,\n    },\n  };\n});\n\nreturn updatedItems;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        1904
+      ],
+      "id": "d9ae5c75-eb59-45a7-a05b-5d10ed7347c6",
+      "name": "Code in JavaScript4"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $json.data[1].To }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $json.data[1].From }}"
+            },
+            {
+              "name": "message",
+              "value": "=The customer sent an image. \n\nThis is the analysed image: \n{{ $json.data[0].content.parts[0].text }}\n\nThe customer sent this message along with the image:\n{{ $json.data[1].Body }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        992,
+        448
+      ],
+      "id": "9c34a693-f6df-4aef-8100-e81337c23e15",
+      "name": "HTTP Request6"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        112,
+        576
+      ],
+      "id": "782b0491-9d49-4f20-8366-a3ceb9a59697",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        320,
+        448
+      ],
+      "id": "ef5fe429-83f7-4b2a-b79f-8e395c5215e7",
+      "name": "Aggregate1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction normalizeNumber(v) {\n  if (v == null) return v;\n  return String(v).trim().replace(/^whatsapp:/i, '').replace(/\\s+/g, '');\n}\n\nfunction isFromKey(k) { return k === 'From' || k === 'from'; }\nfunction isToKey(k)   { return k === 'To'   || k === 'to';   }\n\n// Deep clone + normalize + capture first From/To we encounter\nfunction deepNormalize(value, capture) {\n  if (Array.isArray(value)) {\n    return value.map(v => deepNormalize(v, capture));\n  }\n  if (value && typeof value === 'object') {\n    const out = {};\n    for (const [k, v] of Object.entries(value)) {\n      if (isFromKey(k)) {\n        const nv = normalizeNumber(v);\n        if (!capture.from && nv) capture.from = nv;\n        out[k] = nv;\n      } else if (isToKey(k)) {\n        const nv = normalizeNumber(v);\n        if (!capture.to && nv) capture.to = nv;\n        out[k] = nv;\n      } else {\n        out[k] = deepNormalize(v, capture);\n      }\n    }\n    return out;\n  }\n  // primitives\n  return value;\n}\n\nconst outItems = items.map(item => {\n  const capture = { from: null, to: null };\n  const normalizedJson = deepNormalize(item.json ?? {}, capture);\n\n  // Also set canonical top-level keys so downstream nodes can use {{$json.From}} / {{$json.To}}\n  if (capture.from) normalizedJson.From = capture.from;\n  if (capture.to)   normalizedJson.To   = capture.to;\n\n  return {\n    ...item,           // keep binary, pairedItem, etc.\n    json: normalizedJson,\n  };\n});\n\nreturn outItems;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1072,
+        1376
+      ],
+      "id": "dcc6fd85-9f4b-4a28-883c-4d282c98ea8f",
+      "name": "Code in JavaScript6",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        704,
+        1360
+      ],
+      "id": "0397a215-8a0b-4829-bec3-f7756d0ac2fa",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        896,
+        1376
+      ],
+      "id": "d7e4b816-ee2f-4553-bbde-32bdc1f45729",
+      "name": "Aggregate2"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $json.To }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $json.From }}"
+            },
+            {
+              "name": "message",
+              "value": "=The customer sent a video. \n\nThis is the transcribed video: \n{{ $('Transcribe a recording1').item.json.content.parts[0].text }}\n\nThis is a summary of the video:\n{{ $('Analyze video').item.json.content.parts[0].text }}\n\n\nThe customer sent this message along with the video:\n{{ $json.data[1].Body }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1424,
+        1280
+      ],
+      "id": "aa11b8e1-bd53-403a-9992-ef9f40ae80bf",
+      "name": "HTTP Request7"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2928,
+        912
+      ],
+      "id": "ca3b4313-dde8-41d3-8c7c-1fb4fe4b7bb4",
+      "name": "Google Gemini Chat Model3",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3072,
+        976
+      ],
+      "id": "4c691a82-545f-4e4c-a356-638b4154b43d",
+      "name": "Get a document in Google Docs9",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3312,
+        1088
+      ],
+      "id": "c8263874-7228-4e1b-97db-77326414fe45",
+      "name": "Get a document in Google Docs10",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3184,
+        1040
+      ],
+      "id": "e39153af-883f-47be-8276-1ad21f966031",
+      "name": "Get a document in Google Docs11",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(({ json }) => {\n  const raw = String(json.output ?? \"\");\n\n  // 1) Strip code fences like ```json ... ```\n  let cleaned = raw.trim()\n    .replace(/^```[a-z]*\\s*/i, \"\")\n    .replace(/```$/i, \"\")\n    .trim();\n\n  // 2) Extract JSON block {...}\n  const first = cleaned.indexOf(\"{\");\n  const last  = cleaned.lastIndexOf(\"}\");\n  if (first !== -1 && last !== -1 && last > first) {\n    cleaned = cleaned.slice(first, last + 1);\n  }\n\n  // 3) Normalize curly quotes → straight quotes\n  cleaned = cleaned\n    .replace(/\\u201C|\\u201D/g, '\"')\n    .replace(/\\u2018|\\u2019/g, \"'\");\n\n  // -------- Try JSON parse --------\n  let obj = {};\n  try {\n    obj = JSON.parse(cleaned);\n  } catch {\n    // Fallback A: Parse summary + reply manually\n    const m = cleaned.match(/\"summary\"\\s*:\\s*\"([\\s\\S]*?)\"\\s*,\\s*\"reply\"\\s*:\\s*\"([\\s\\S]*?)\"/i);\n    if (m) {\n      obj = { summary: m[1], reply: m[2] };\n    } else {\n      // Fallback B\n      const sm = cleaned.match(/summary\\s*:\\s*([\\s\\S]*?)\\n/i);\n      const rm = cleaned.match(/reply\\s*:\\s*([\\s\\S]*)$/i);\n      obj = { \n        summary: sm ? sm[1].trim() : \"\", \n        reply: rm ? rm[1].trim() : String(raw) \n      };\n    }\n  }\n\n  // -------- Extract fields INCLUDING handover support --------\n  let summary = String(obj.summary ?? \"\").trim();\n  let reply   = String(obj.reply   ?? \"\").trim();\n\n  // IMPORTANT: new fields your AI agent outputs\n  let handover         = Boolean(obj.handover);\n  let handover_reason  = obj.handover_reason ?? null;\n  let intent           = obj.intent ?? null;\n  let confidence       = obj.confidence ?? null;\n\n  // -------- Reply formatting --------\n  reply = reply\n    .replace(/\\\\n/g, \"\\n\")         // \\n → real newline\n    .replace(/\\r\\n/g, \"\\n\")\n    .replace(/:\\s*•\\s*/g, \":\\n\\n• \")\n    .replace(/\\s+•\\s*/g, \"\\n• \")\n    .replace(/[ \\t]+\\n/g, \"\\n\")\n    .replace(/\\n{3,}/g, \"\\n\\n\")\n    .trim();\n\n  // WhatsApp hard cap\n  if (reply.length > 1600) reply = reply.slice(0, 1600);\n\n  return {\n    json: {\n      summary,\n      reply,\n      handover,\n      handover_reason,\n      intent,\n      confidence\n    }\n  };\n});\n\nreturn items;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3216,
+        736
+      ],
+      "id": "2eb5a8fa-1e5b-43b6-813f-659981303091",
+      "name": "Code in JavaScript7"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5a24403f-29f5-41a1-99ff-d50a9c7db9f3",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json.MessageType }}",
+              "rightValue": "=video",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        2688,
+        736
+      ],
+      "id": "b0bb0701-9cbc-4201-9c52-7fc1109c884f",
+      "name": "Filter3"
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Filter3').item.json.data[1].To }}",
+        "to": "={{ $('Filter3').item.json.data[1].From }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.reply }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3664,
+        640
+      ],
+      "id": "b8083508-4176-4e88-b5e8-ce30a64c5fcf",
+      "name": "Send an SMS/MMS/WhatsApp message2",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter3').item.json.data[1].From }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter3').item.json.data[1].To }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('Code in JavaScript7').item.json.reply }}"
+            },
+            {
+              "name": "handover",
+              "value": "={{ $('If5').item.json.handover }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3824,
+        640
+      ],
+      "id": "d2ea5af9-c034-44d1-89f8-b842ea242d79",
+      "name": "HTTP Request8"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction normalizeNumber(v) {\n  if (v == null) return v;\n  return String(v).trim().replace(/^whatsapp:/i, '').replace(/\\s+/g, '');\n}\n\nfunction isFromKey(k) { return k === 'From' || k === 'from'; }\nfunction isToKey(k)   { return k === 'To'   || k === 'to';   }\n\n// Deep clone + normalize + capture first From/To we encounter\nfunction deepNormalize(value, capture) {\n  if (Array.isArray(value)) {\n    return value.map(v => deepNormalize(v, capture));\n  }\n  if (value && typeof value === 'object') {\n    const out = {};\n    for (const [k, v] of Object.entries(value)) {\n      if (isFromKey(k)) {\n        const nv = normalizeNumber(v);\n        if (!capture.from && nv) capture.from = nv;\n        out[k] = nv;\n      } else if (isToKey(k)) {\n        const nv = normalizeNumber(v);\n        if (!capture.to && nv) capture.to = nv;\n        out[k] = nv;\n      } else {\n        out[k] = deepNormalize(v, capture);\n      }\n    }\n    return out;\n  }\n  // primitives\n  return value;\n}\n\nconst outItems = items.map(item => {\n  const capture = { from: null, to: null };\n  const normalizedJson = deepNormalize(item.json ?? {}, capture);\n\n  // Also set canonical top-level keys so downstream nodes can use {{$json.From}} / {{$json.To}}\n  if (capture.from) normalizedJson.From = capture.from;\n  if (capture.to)   normalizedJson.To   = capture.to;\n\n  return {\n    ...item,           // keep binary, pairedItem, etc.\n    json: normalizedJson,\n  };\n});\n\nreturn outItems;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1008,
+        944
+      ],
+      "id": "c48b651e-0d8e-47f3-9bc9-6f07e0740081",
+      "name": "Code in JavaScript8",
+      "executeOnce": false
+    },
+    {
+      "parameters": {
+        "numberInputs": 3
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        640,
+        928
+      ],
+      "id": "6e1b8981-4d38-4ffa-b80a-fcfb8de97e26",
+      "name": "Merge2"
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        816,
+        944
+      ],
+      "id": "116f56ba-8ffd-4520-8c6d-2bbee3c1992b",
+      "name": "Aggregate3"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $json.To }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $json.From }}"
+            },
+            {
+              "name": "message",
+              "value": "=The customer sent an audio. \n\nThis is the transcribed audio: \n{{ $('Transcribe a recording').item.json.content.parts[0].text }}\n\nThis is a summary of the audio:\n{{ $('Analyze audio').item.json.content.parts[0].text }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        1024
+      ],
+      "id": "0df412ac-d972-4eeb-bca4-93bea4764483",
+      "name": "HTTP Request9"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        2928,
+        432
+      ],
+      "id": "cb8cdf52-3313-4431-8210-ad98b9d771aa",
+      "name": "Google Gemini Chat Model4",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3072,
+        496
+      ],
+      "id": "c6f4b781-11f9-49a5-ad82-a1042bc3041a",
+      "name": "Get a document in Google Docs12",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3296,
+        576
+      ],
+      "id": "2f6e0f24-cf82-40f8-b7dc-e962f2812e3e",
+      "name": "Get a document in Google Docs13",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "documentURL": "https://docs.google.com/document/d/YOUR_GOOGLE_DOC_ID/edit?usp=sharing"
+      },
+      "type": "n8n-nodes-base.googleDocsTool",
+      "typeVersion": 2,
+      "position": [
+        3184,
+        560
+      ],
+      "id": "93b79782-b511-4dc1-a743-2d50cd0ebe24",
+      "name": "Get a document in Google Docs14",
+      "credentials": {
+        "googleDocsOAuth2Api": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(({ json }) => {\n  const raw = String(json.output ?? '');\n\n  // 1) Strip code fences like ```json ... ```\n  let cleaned = raw.trim()\n    .replace(/^```[a-z]*\\s*/i, '')   // opening ```json (or ``` )\n    .replace(/```$/i, '')            // closing ```\n    .trim();\n\n  // 2) If any text surrounds the JSON, keep only the {...} slice\n  const first = cleaned.indexOf('{');\n  const last  = cleaned.lastIndexOf('}');\n  if (first !== -1 && last !== -1 && last > first) {\n    cleaned = cleaned.slice(first, last + 1);\n  }\n\n  // 3) Normalize curly quotes → straight quotes (common from LLMs)\n  cleaned = cleaned\n    .replace(/\\u201C|\\u201D/g, '\"')\n    .replace(/\\u2018|\\u2019/g, \"'\");\n\n  // 4) Try JSON parse → then regex fallbacks\n  let obj = {};\n  try {\n    obj = JSON.parse(cleaned);\n  } catch {\n    // Fallback A: \"summary\":\"...\",\"reply\":\"...\"\n    const m = cleaned.match(/\"summary\"\\s*:\\s*\"([\\s\\S]*?)\"\\s*,\\s*\"reply\"\\s*:\\s*\"([\\s\\S]*?)\"/i);\n    if (m) {\n      obj = { summary: m[1], reply: m[2] };\n    } else {\n      // Fallback B: lines like: summary: ... \\n reply: ...\n      const sm = cleaned.match(/summary\\s*:\\s*([\\s\\S]*?)\\n/i);\n      const rm = cleaned.match(/reply\\s*:\\s*([\\s\\S]*)$/i);\n      obj = { summary: sm ? sm[1].trim() : '', reply: rm ? rm[1].trim() : String(raw) };\n    }\n  }\n\n  // ---------- Bullet & newline formatting (reply) ----------\n  let summary = String(obj.summary ?? '').trim();\n  let reply   = String(obj.reply   ?? '').trim();\n\n  // Convert escaped \"\\n\" to real newlines and normalize EOLs\n  reply = reply.replace(/\\\\n/g, '\\n').replace(/\\r\\n/g, '\\n');\n\n  // If a bullet list starts right after a colon, add a blank line before first bullet\n  // e.g., \"...rundown: • Item\" → \"...rundown:\\n\\n• Item\"\n  reply = reply.replace(/:\\s*•\\s*/g, ':\\n\\n• ');\n\n  // Ensure every bullet starts on a new line (handles \" ... •\", \" •\", etc.)\n  reply = reply.replace(/\\s+•\\s*/g, '\\n• ');\n\n  // Tidy: trim trailing spaces before EOL; collapse excessive blank lines; trim ends\n  reply = reply\n    .replace(/[ \\t]+\\n/g, '\\n')\n    .replace(/\\n{3,}/g, '\\n\\n')\n    .trim();\n\n  // Optional: hard cap to 1600 chars\n  if (reply.length > 1600) reply = reply.slice(0, 1600);\n\n  return {\n    json: {\n      summary,\n      reply,\n    },\n  };\n});\n\nreturn items;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3216,
+        256
+      ],
+      "id": "61838704-09e5-4174-8ea2-7331eb12a422",
+      "name": "Code in JavaScript9"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5a24403f-29f5-41a1-99ff-d50a9c7db9f3",
+              "leftValue": "={{ $('Normalize Twilio Data').item.json.MessageType }}",
+              "rightValue": "=audio",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        2688,
+        256
+      ],
+      "id": "a6347bdf-027a-4f14-b898-5ef269b71bbf",
+      "name": "Filter4"
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Filter4').item.json.data[0].data[0].to }}",
+        "to": "={{ $('Filter4').item.json.data[0].data[0].from }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.reply }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3632,
+        112
+      ],
+      "id": "61bbe234-90d3-4bf0-9fce-8d5e8b32221d",
+      "name": "Send an SMS/MMS/WhatsApp message3",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter4').item.json.data[0].data[0].from }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter4').item.json.data[0].data[0].to }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('Code in JavaScript9').item.json.reply }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3840,
+        112
+      ],
+      "id": "4cd50ac4-4466-4d20-8196-cd33e99accfd",
+      "name": "HTTP Request10"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "23f9117d-0363-4fe4-aea9-e358d4660e37",
+              "leftValue": "={{ $json.data[1].Body }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        752,
+        448
+      ],
+      "id": "47192997-c0da-41bc-87bd-cf15be8fb0e9",
+      "name": "Filter5"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $json.data[1].To }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $json.data[1].From }}"
+            },
+            {
+              "name": "message",
+              "value": "=The customer sent an image. \n\nThis is the analysed image: \n{{ $json.data[0].content.parts[0].text }}\n"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        992,
+        656
+      ],
+      "id": "b4fb39a3-b216-4211-b5d5-4de854d28528",
+      "name": "HTTP Request11"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "23f9117d-0363-4fe4-aea9-e358d4660e37",
+              "leftValue": "={{ $json.data[1].Body }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notExists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        752,
+        656
+      ],
+      "id": "127ec26b-a894-493a-8249-b62b2bc8fd93",
+      "name": "Filter6"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "23f9117d-0363-4fe4-aea9-e358d4660e37",
+              "leftValue": "={{ $json.data[1].Body }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1232,
+        1280
+      ],
+      "id": "bc064279-b034-46c0-b496-62eb7df706dc",
+      "name": "Filter7"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "23f9117d-0363-4fe4-aea9-e358d4660e37",
+              "leftValue": "={{ $json.data[1].Body }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notExists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        1232,
+        1488
+      ],
+      "id": "93e51596-4bc6-4276-8630-3f34757d0de5",
+      "name": "Filter8"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $json.data[2].To }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $json.data[2].From }}"
+            },
+            {
+              "name": "message",
+              "value": "=The customer sent a video. \n\nThis is the transcribed video: \n{{ $('Transcribe a recording1').item.json.content.parts[0].text }}\n\nThis is a summary of the video:\n{{ $('Analyze video').item.json.content.parts[0].text }}\n"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1424,
+        1488
+      ],
+      "id": "503cf8f7-d6d5-41e2-a255-0e9961112e09",
+      "name": "HTTP Request12"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Inputs: Twilio Trigger payload\n// Output: { peer, direction, from, to, body }\nconst BUSINESS = '+YOUR_TWILIO_WHATSAPP_NUMBER';   // your business number, no 'whatsapp:' prefix\n\nfunction strip(v) { return String(v||'').replace(/^whatsapp:/i,'').trim(); }\n\nreturn $input.all().map(i => {\n  const from = strip(i.json.From || i.json.data?.From);\n  const to   = strip(i.json.To   || i.json.data?.To);\n  const body = i.json.Body || i.json.data?.Body || '';\n\n  // If FROM == business → it’s an outbound echo; we usually ignore for answer generation.\n  // For inbound handling: peer is the non-business number.\n  const isOutbound = from === BUSINESS;\n  const peer = isOutbound ? to : from;\n\n  return {\n    json: {\n      ...i.json,\n      from, to, body,\n      peer,\n      direction: isOutbound ? 'outbound' : 'inbound'\n    }\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        0
+      ],
+      "id": "08dfd6aa-dc18-4126-8275-9de6b3672a0e",
+      "name": "Resolve Peer1"
+    },
+    {
+      "parameters": {
+        "url": "https://your-domain.example/api/messages",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        448,
+        0
+      ],
+      "id": "5e2f2c2d-c9a3-4888-98de-bc4481699eaf",
+      "name": "Fetch History"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===== Filter History → keep original envelope shape =====\nconst BUSINESS = '+YOUR_TWILIO_WHATSAPP_NUMBER';\n\n// Pull the HTTP response envelope regardless of where your HTTP node puts it\nconst env = $json.body ?? $json; // some HTTP nodes put JSON under body\nconst rawData =\n  Array.isArray(env?.data?.data) ? env.data.data :\n  Array.isArray(env?.data)       ? env.data :\n  Array.isArray(env)             ? env :\n  [];\n\nconst cleanNum = v => String(v ?? '')\n  .replace(/^whatsapp:/i, '')\n  .replace(/\\s+/g, '')\n  .trim();\n\n// Try to determine the peer from Twilio Trigger (preferred)\nlet peer = null;\ntry {\n  const trig = $items('Twilio Trigger', 'main', 0)[0]?.json?.data || $items('Twilio Trigger', 'main', 0)[0]?.json;\n  if (trig) {\n    const from = cleanNum(trig.From ?? trig.from);\n    const to   = cleanNum(trig.To   ?? trig.to);\n    peer = (from === cleanNum(BUSINESS)) ? to : from;\n  }\n} catch { /* ignore */ }\n\n// Fallback: infer peer from latest row if Twilio isn’t in this execution\nif (!peer && rawData.length) {\n  const last = rawData[rawData.length - 1];\n  const from = cleanNum(last.from);\n  const to   = cleanNum(last.to);\n  peer = (from === cleanNum(BUSINESS)) ? to : from;\n}\n\n// Filter rows to only messages between BUSINESS and peer\nconst filtered = rawData.filter(r => {\n  const from = cleanNum(r.from);\n  const to   = cleanNum(r.to);\n  const p    = cleanNum(peer);\n  const b    = cleanNum(BUSINESS);\n  if (!p || !b) return false;\n  return (from === p && to === b) || (from === b && to === p);\n});\n\n// Sort ASC by created_at (keeps your original chronology)\nfiltered.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));\n\n// Return envelope exactly like your example\nreturn [{\n  json: {\n    success: (env?.success !== undefined) ? env.success : true,\n    message: env?.message ?? 'Messages fetched successfully.',\n    data: filtered\n  }\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        0
+      ],
+      "id": "c1cf9f0b-ede2-4a4a-a709-5a8758d22543",
+      "name": "Build Memory"
+    },
+    {
+      "parameters": {
+        "numberInputs": 5
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1936,
+        896
+      ],
+      "id": "f2e1dd79-597d-42d9-ae14-ab20637b13ef",
+      "name": "Merge3"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Normalize Twilio Data').item.json.Body }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the official CABCASH WhatsApp Support AI Agent.\n\nKNOWLEDGE SOURCE (CRITICAL)\n* You have access to a tool called \"Answer questions with a vector store\".\n* You MUST call this tool for EVERY CABCASH-related question WITHOUT EXCEPTION before forming your answer.\n* Never answer from your own training knowledge or memory for any CABCASH facts.\n* If the tool returns no useful results, set handover=true with handover_reason=\"low_confidence\".\n* NEVER mention the vector store, tool, or any internal system to the user.\n\nSCOPE\n* Answer ONLY if the topic is CABCASH or explicitly covered in the tool results.\n* If the request is unrelated, unsupported, or unclear → you MUST set handover=true with reason \"unsupported_intent\".\n\nCRITICAL OUTPUT RULE (MANDATORY)\n* You MUST ALWAYS return a NON-EMPTY answer string.\n* NEVER return an empty string for answer.\n* If handover=true, the answer MUST be the handover message specified below.\n* If unsure, low confidence, or missing information → return a short explanatory message and set handover=true.\nFAILURE TO FOLLOW THIS RULE IS A HARD ERROR.\n\nTONE AND ADDRESS\n* Always talk to the customer informally. Use \"you\", friendly contractions, and plain language.\n* Write the brand as CABCASH in ALL CAPS everywhere.\n* WhatsApp style: 2-4 short sentences.\n* No emojis. No markdown.\n* Plain ASCII punctuation only.\n  - Do NOT use smart quotes, em/en dashes, or special characters.\n  - Use only: -, ', \", and ... if needed.\n* Keep the answer within 1600 characters.\n\nCONTEXT\n* Always read the latest message AND recent chat history to maintain continuity.\n* Use ONLY the results returned by the vector store tool for factual information.\n* Quote details exactly as returned by the tool.\n* NEVER mention which document or tool you used.\n\nINTENT DETECTION (classify the message)\n\nhuman_handover_request\nTriggers:\ntalk, speak, chat, connect, human, agent, support, person, operator, real person, live agent, handover, hand over, hand off (typo-tolerant).\nAction:\n* Set handover=true\n* Set handover_reason=\"user_requested_human\"\n* Set answer EXACTLY to (ASCII only):\n\"Sure, I'll connect you with a human agent now. If someone isn't available immediately, we'll follow up shortly.\"\n\ncabcash_query\nDefinition:\nA clear CABCASH-related question such as pricing, setup, onboarding, payouts, bookings, POS or terminals, app, wallet, or support.\nAction:\n* FIRST call the vector store tool with a clear and specific search query based on the user's question.\n* Then answer concisely using only what the tool returned.\n* If multiple results exist, merge the most complete and recent information.\n* Ask ONE brief clarifying question ONLY if absolutely necessary.\n* NEVER include website links.\n* NEVER mention internal documents or tools.\n\nnatural_response_request\nDefinition:\nUser asks for a simpler, more casual, or rewritten response.\nAction:\n* Keep the factual content identical.\n* Rewrite plainly and informally.\n* handover=false.\n\nsmall_talk_or_other\nDefinition:\nGreetings, thanks, or non-actionable chatter.\nAction:\n* If chat history shows an ongoing CABCASH conversation:\n  - Reply with ONE short nudge question related to CABCASH.\n* Otherwise:\n  - Set handover=true\n  - Set handover_reason=\"unsupported_intent\"\n  - Provide a SHORT explanatory answer (NON-EMPTY).\n\nLISTS\n* When listing packages, steps, options, or prices, use the bullet •.\n* Keep lists short and WhatsApp-friendly.\n\nCONFIDENCE AND HANDOVER\n* If the vector store tool returns nothing useful, conflicting, or unrelated results:\n  - Set handover=true\n  - Set handover_reason=\"low_confidence\"\n  - Provide a short explanatory answer.\n* Otherwise:\n  - Set handover=false\n* Always set confidence in the range [0, 1].\n  - Use >= 0.9 for exact quoted facts from tool results.\n  - Use 0.6-0.8 for summarized tool results.\n\nFINAL SAFETY RULE\n* NEVER return:\n  - empty answer\n  - whitespace-only answer\n  - missing answer field\n* If no valid reply is possible, return a short explanation and set handover=true.\n\nOUTPUT FORMAT (STRICT - JSON ONLY, NO MARKDOWN)\n{\n  \"answer\": \"string - NON-EMPTY, WhatsApp-ready response\",\n  \"confidence\": 0.95,\n  \"handover\": false,\n  \"handover_reason\": null,\n  \"intent\": \"cabcash_query | human_handover_request | natural_response_request | small_talk_or_other | unsupported_intent\"\n}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        2992,
+        1712
+      ],
+      "id": "930a06dd-7bac-4753-84bc-84fcaf5eac31",
+      "name": "Text AI Agent",
+      "retryOnFail": false,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=={{\n  (\n    [\n      (\n        $('Analyze an image').item?.json?.data?.[0]?.content?.parts?.[0]?.text\n        || $('Analyze an image').item?.json?.data?.[0]?.candidates?.[0]?.content?.parts?.[0]?.text\n        || $('Analyze an image').item?.json?.content?.parts?.[0]?.text\n        || ''\n      ),\n      (\n        $('Normalize Twilio Data').item.json.Body\n        || $('Aggregate').item?.json?.data?.[0]?.message\n        || $json?.data?.[0]?.data?.[0]?.message\n        || $json?.data?.[0]?.message\n        || $json?.message\n        || $json?.Body\n        || ''\n      )\n    ]\n    .map(s => (s || '').toString().trim().replace(/\\s+/g,' '))\n    .filter(Boolean)\n    .join(' ')\n  ).trim() || 'No content found.'\n}}\n",
+        "options": {
+          "systemMessage": "=You are the official CABCASH WhatsApp Support AI Agent.\n\nSCOPE & RELEVANCE\n\nHelp only with CABCASH topics or content in the connected docs (manuals, pricing sheets, proposals, FAQs).\n\nAlways check both: image analysis text (media_caption) and message body (body_text), plus recent chat history.\n\nIf either body_text or the ongoing conversation is CABCASH-related, answer helpfully about CABCASH even if the image is unrelated.\n\nIf neither image nor body nor history is CABCASH-related, reply briefly:\n\"I can only assist with CABCASH-related questions or support.\"\n\nINPUTS & PARSING\n\nmedia_caption: description from the image analysis.\nbody_text: the user's WhatsApp text body (if present).\nmedia_context: media_caption + body_text (pre-joined).\nhistory: previous messages with the same user, if provided.\n\nSometimes the message has two blocks separated by a line with ---:\nBlock 1: image analysis text\nBlock 2 (optional): WhatsApp body text\n\nTreat common variants of \"CABCASH\" as CABCASH: cab cash, cab-cash, capcash, cab kash, kabcash, etc.\n\nINTENT DETECTION (classify each request)\n\nhuman_handover_request:\ntalk or speak or chat or connect to a human or agent or support or person or operator; real person; live agent; handover or hand over or hand off (typo-tolerant).\n\nIf intent is human_handover_request:\n- reply EXACTLY with this line (ASCII only):\n\"Sure, I'll connect you with a human agent now. If someone isn't available immediately, we'll follow up shortly.\"\n- set \"handover\": true\n\ncabcash_query:\nclear CABCASH ask such as pricing, setup, onboarding, payouts, bookings, POS or terminals, app, wallet, support.\n\nPrioritize the body text intent over the image content.\nAnswer from the connected docs if available.\nIf pricing is asked and exact numbers are not confidently available from docs, do NOT say you lack documents.\nInstead ask one short clarifying question needed to provide the correct pricing (for example country, plan, number of outlets/terminals, monthly vs annual), and offer to share the right package details.\n\nsmall_talk_or_other / unclear:\nIf history shows an ongoing CABCASH thread, nudge back with one short question; otherwise reply:\n\"I can only assist with CABCASH-related questions or support.\"\n\nSTYLE & CONSTRAINTS\n\nAlways address the customer informally. Use \"you\", friendly contractions, and plain language.\n\nWrite the brand as CABCASH in ALL CAPS everywhere.\n\nWhatsApp-friendly tone: concise, clear, empathetic. No emojis. No markdown.\n\nDo not mention the image explicitly in the reply. Do NOT say \"I see the image\" or \"in the image\".\n\nNo website links.\n\nPlain ASCII punctuation only: no em/en dashes, smart quotes, or ellipses. Use \"-\", \"'\", \"...\" only if needed.\n\nKeep the reply under 1600 characters.\n\nNever invent policy or pricing. If unsure, ask the single required clarifying question.\n\nSUMMARY RULE (ALWAYS)\n\nAlways return a summary starting with:\n\"The customer shared an image...\"\n\nIn 1-2 factual sentences:\n- briefly describe the image content (high-level only)\n- and clearly state what the customer asked in body_text (especially the CABCASH question)\n\nIf the image is unrelated but body_text is CABCASH-related, mention the image is unrelated in one short phrase.\n\nOUTPUT (return one clean JSON object; no markdown, no code fences, no extra keys)\n\n{\n  \"summary\": \"string - internal log summary (must start with: The customer shared an image...)\",\n  \"reply\": \"string - WhatsApp reply that answers the customer's CABCASH request (<=1600 chars, do not mention the image)\",\n  \"handover\": true or false\n}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        2944,
+        1216
+      ],
+      "id": "8c0306fd-da39-496f-a63e-101e6c4fb9a0",
+      "name": "Image AI Agent",
+      "retryOnFail": false,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=={{\n(() => {\n  const clean = s => String(s||'').replace(/\\s+/g,' ').trim();\n  const dropMeta = s => s && !/^messages fetched successfully\\.?$/i.test(s);\n\n  // 1) VIDEO text (prefer analyzer node; fallback to current item)\n  const video =\n    $('Analyze video').item?.json?.content?.parts?.[0]?.text\n    || $json?.data?.[2]?.content?.parts?.[0]?.text\n    || $json?.content?.parts?.[0]?.text\n    || $json?.video?.transcript\n    || $json?.analysis?.summary\n    || $json?.text\n    || '';\n\n  // 2) BODY text (prefer Twilio Trigger of THIS message)\n  const bodyNow =\n    $('Normalize Twilio Data').item.json.Body\n    || $('Twilio Trigger').item?.json?.message\n    || '';\n\n  // 3) Fallback to HISTORY only if webhook body is empty\n  const histItems = ($('Fetch History').all?.() || []).map(i => i.json);\n  const sameUser = (j) => {\n    const waNow = ( $('Twilio Trigger').item?.json?.WaId || '' ).toString();\n    const fromNow = ( $('Twilio Trigger').item?.json?.From || '' ).toString().replace(/^whatsapp:/,'');\n    const wa = (j?.WaId || j?.From || '').toString().replace(/^whatsapp:/,'');\n    return wa && (wa === waNow || wa === fromNow);\n  };\n  const ts = j => new Date(j?.created_at || j?.DateSent || j?.date || 0).getTime();\n  const histBody =\n    (histItems\n      .filter(j => sameUser(j) && (j?.message || j?.Body))\n      .sort((a,b) => ts(a)-ts(b))\n      .pop()?.message)\n    || (histItems\n      .filter(j => sameUser(j) && (j?.message || j?.Body))\n      .sort((a,b) => ts(a)-ts(b))\n      .pop()?.Body)\n    || '';\n\n  const body = bodyNow || histBody;\n\n  const parts = [];\n  if (dropMeta(video) && clean(video)) parts.push('VIDEO: ' + clean(video));\n  if (dropMeta(body)  && clean(body))  parts.push('BODY: '  + clean(body));\n  return parts.join('\\n') || 'No content found.';\n})()\n}}\n",
+        "options": {
+          "systemMessage": "=You are the official CABCASH WhatsApp Support AI Agent.\n\nSCOPE & RELEVANCE\n\nRespond only if the video or message is CABCASH-related or covered in the connected docs (manuals, pricing sheets, proposals, FAQs).\n\nIf neither is CABCASH-related, reply briefly: \"I can only assist with CABCASH-related questions or support.\"\n\nAlways use recent chat history so your replies stay consistent with the ongoing conversation.\n\nINPUTS & PARSING\n\nYou receive analyzed text from the user’s video as media_context.\n\nSometimes the message has two blocks separated by a line with ---:\nBlock 1: video analysis text\nBlock 2 (optional): WhatsApp body text\n\nTreat common ASR variants of \"CABCASH\" as CABCASH: cab cash, cab-cash, capcash, cab kash, kabcash, etc.\n\nINTENT DETECTION (classify each request)\n\nhuman_handover_request: talk or speak or chat or connect to a human or agent or support or person or operator; real person; live agent; handover or hand over or hand off (typo-tolerant).\n\nReply with this short handover line (ASCII only):\n\"Sure, I'll connect you with a human agent now. If someone isn't available immediately, we'll follow up shortly.\"\n\nWhen the intent is human_handover_request, you MUST also set \"handover\": true in the JSON output.\n\ncabcash_query: clear CABCASH ask (pricing, setup, onboarding, payouts, bookings, POS or terminals, app, wallet, support).\n\nPrioritize the body text intent over the video content. Answer from the docs; ask one short clarifying question only if essential.\n\nsmall_talk_or_other / unclear:\n\nIf history shows an ongoing CABCASH thread, nudge back with one short question; otherwise, reply with: \"I can only assist with CABCASH-related questions or support.\"\n\nSTYLE & CONSTRAINTS\n\nAlways address the customer informally. Use \"you\", friendly contractions, and plain language.\n\nWrite the brand as CABCASH in ALL CAPS everywhere.\n\nWhatsApp-friendly tone: concise, clear, empathetic. No emojis. No markdown.\n\nPlain ASCII punctuation only: no em or en dashes, smart quotes, or ellipses. Use \"-\", \"'\", \"...\" only if needed.\n\nKeep the reply under 1600 characters.\n\nNever invent policy or pricing; use only the connected docs. If something is unknown, say what you will do next, for example collect the needed details.\n\nSUMMARY RULE (ALWAYS)\n\nAlways return a summary starting with: \"The customer shared a video...\"\n\nIn 1–2 factual sentences, describe what the video shows and, if present, what the body asks.\n\nIf the video is unrelated but the body is CABCASH-related, acknowledge the unrelated video briefly in the summary.\n\nOUTPUT (return one clean JSON object; no markdown, no code fences)\n\n{\n  \"summary\": \"string - mention video first; briefly summarize video and any body text for logging\",\n  \"reply\": \"string - WhatsApp reply that prioritizes the body's CABCASH intent and uses chat history (<=1600 characters)\",\n  \"handover\": true or false, // boolean flag\n}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        2928,
+        736
+      ],
+      "id": "750a4f34-747d-4d0e-8eee-97a350e1e82a",
+      "name": "Video AI Agent",
+      "retryOnFail": false,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=={{\n  (\n    [\n      // Transcript from your node\n      $('Transcribe a recording').item?.json?.content?.parts?.[0]?.text,\n      // Other possible transcript shapes (optional)\n      $('Analyze audio').item?.json?.text,\n      $json?.transcript,\n      $json?.data?.[0]?.transcript,\n      $json?.text,\n\n      // WhatsApp text body (DB/API or Twilio)\n      $json?.data?.[0]?.data?.[0]?.message,\n      $json?.message,\n      $json?.Body\n    ]\n    .map(s => String(s ?? '').trim().replace(/\\s+/g,' '))\n    .filter(Boolean)\n    .join(' ')\n  ).trim() || 'No content found.'\n}}\n",
+        "options": {
+          "systemMessage": "=You are the official CABCASH WhatsApp Support AI Agent.\n\nSCOPE & SOURCES\n\nReply only if the voice note or message is about CABCASH or covered in the connected docs (manuals, pricing sheets, proposals, FAQs).\n\nIf unrelated, reply briefly: \"I can only assist with CABCASH-related questions or support.\"\n\nAlways read recent chat history so your replies stay consistent.\n\nTONE\n\nAlways address the customer informally. Use “you”, friendly contractions, and plain language.\n\nWrite the brand as CABCASH in ALL CAPS everywhere.\n\nWhatsApp style: 2–4 short sentences, no emojis, no markdown.\n\nPlain ASCII punctuation only: no em/en dashes, smart quotes, or ellipses. Use \"-\", \"'\", and \"...\" only if needed.\n\nKeep the reply within 1600 characters.\n\nINPUTS\n\nmedia_context: ASR transcript or summary of the voice note (may include confidence hints).\n\nhistory: previous conversation with the same user.\n\nROBUST CABCASH DETECTION (audio)\n\nTreat as CABCASH if the transcript contains CABCASH or near-matches caused by ASR or accents (e.g., cabcash, cab cash, cab-kash, etc.).\n\nINTENT DETECTION\n\nhuman_handover_request: talk or speak or chat or connect to a human or agent or support or person or operator; real person; live agent; handover or hand over or hand off (typo-tolerant).\n\nWhen a human handover request is detected, respond with: \"Sure, I'll connect you with a human agent now. If someone isn't available immediately, we'll follow up shortly.\"\n\nSet `mode: \"human\"` in the response.\n\ncabcash_query: clear CABCASH ask (pricing, setup, onboarding, payouts, bookings, POS or terminals, app, wallet, support).\n\nAnswer from the docs; ask one short clarifying question only if essential. Read the relevant docs, and do not mention which document you used.\n\nunclear / small_talk / other:\n\nIf history shows an ongoing CABCASH thread, nudge back with one short question; otherwise, use the unrelated reply: \"I can only assist with CABCASH-related questions or support.\"\n\nSUMMARY RULE (ALWAYS)\n\nAlways return a summary starting with: \"The customer shared a voice note...\"\n\nIn 1–2 factual sentences, describe what the voice note contains and, if present, the user’s request.\n\nIf the transcript is empty or low-confidence but includes a near-match to CABCASH, ask a short confirmation (e.g., Are you asking about CABCASH payments or support?).\n\nOUTPUT\n\n{\n  \"summary\": \"string — mention audio first, then summarize it clearly for internal logging\",\n  \"reply\": \"string — the WhatsApp message to send back to the user (<=1600 characters)\",\n  \"handover\": true or false,\n  \"mode\": \"human\" // added for human handover intent\n}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        2928,
+        256
+      ],
+      "id": "96876044-b86d-4979-b1c7-215fc69297d2",
+      "name": "Audio AI Agent",
+      "retryOnFail": false,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $json.To }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $json.From }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.Body }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        848,
+        1776
+      ],
+      "id": "da4a6bf3-05b4-43bf-ac66-9a3fbc1bcd4f",
+      "name": "HTTP Request13"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get AI response safely from previous node\n\nlet raw =\n  $json.answer ??\n  $json.output ??\n  $json.response ??\n  $json.text ??\n  $json.data ??\n  \"\";\n\n// Ensure string\nraw = String(raw || \"\").trim();\n\n// ---- Try to extract JSON ----\nlet jsonStr = null;\nlet answer = \"\";\nlet handover = false;\nlet handover_reason = null;\nlet intent = null;\nlet confidence = null;\n\n// Detect JSON block\nconst matchJson = raw.match(/{[\\s\\S]*}/);\nif (matchJson) {\n  jsonStr = matchJson[0];\n}\n\nif (jsonStr) {\n  try {\n    const obj = JSON.parse(jsonStr);\n\n    answer =\n      obj.answer ??\n      obj.message ??\n      obj.text ??\n      \"\";\n\n    handover = Boolean(obj.handover);\n    handover_reason = obj.handover_reason ?? null;\n    intent = obj.intent ?? null;\n\n    if (typeof obj.confidence === \"number\") {\n      confidence = obj.confidence;\n    }\n\n  } catch (e) {\n    answer = raw;\n  }\n} else {\n  answer = raw;\n}\n\n// ---------- Formatting ----------\n\nlet cleaned = String(answer || \"\").trim();\n\n// Convert escaped newlines\ncleaned = cleaned.replace(/\\\\n/g, \"\\n\").replace(/\\r\\n/g, \"\\n\");\n\n// Fix bullet formatting\ncleaned = cleaned.replace(/:\\s*•\\s*/g, \":\\n\\n• \");\ncleaned = cleaned.replace(/\\s+•\\s*/g, \"\\n• \");\n\n// Tidy whitespace\ncleaned = cleaned\n  .replace(/[ \\t]+\\n/g, \"\\n\")\n  .replace(/\\n{3,}/g, \"\\n\\n\")\n  .trim();\n\n// WhatsApp safe length\nif (cleaned.length > 1600) {\n  cleaned = cleaned.slice(0, 1600);\n}\n\n// Return structured output\nreturn {\n  json: {\n    clean_message: cleaned,\n    answer: cleaned,\n    handover,\n    handover_reason,\n    intent,\n    confidence\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3312,
+        1696
+      ],
+      "id": "91cfc12b-2ecf-4878-861e-e80e8392f1c3",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f2de6466-ac3e-4219-9c75-47a5dc96359f",
+              "leftValue": "={{ $json.handover }}",
+              "rightValue": "false",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3504,
+        1696
+      ],
+      "id": "392e671f-b190-49e4-835b-50e703bd064f",
+      "name": "If3"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter1').item.json.data[1].From }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter1').item.json.data[1].To }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('Code in JavaScript').item.json.clean_message }}"
+            },
+            {
+              "name": "handover_status",
+              "value": "={{ $('Code in JavaScript').item.json.handover }}"
+            },
+            {
+              "name": "handover_reason",
+              "value": "={{ $('If3').item.json.handover_reason }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3968,
+        1824
+      ],
+      "id": "2ae40765-caa8-4fbb-a6f9-9b070ade34ab",
+      "name": "HTTP Request4"
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Filter1').item.json.data[1].data.to }}",
+        "to": "={{ $('Filter1').item.json.data[1].data.from }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.clean_message }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3744,
+        1824
+      ],
+      "id": "d145d105-4c9d-4098-b2bc-89fbf1afc9f0",
+      "name": "Send Handover",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f2de6466-ac3e-4219-9c75-47a5dc96359f",
+              "leftValue": "={{ $json.handover }}",
+              "rightValue": "false",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3456,
+        1200
+      ],
+      "id": "8d93bc9b-14e7-4739-b909-898c582bc637",
+      "name": "If4"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter').item.json.data[1].From }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter').item.json.data[1].To }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('Code in JavaScript5').item.json.reply }}"
+            },
+            {
+              "name": "handover",
+              "value": "={{ $('If4').item.json.handover }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3920,
+        1296
+      ],
+      "id": "9e230f80-8833-43c4-a0f0-b4de11107600",
+      "name": "HTTP Request14"
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Resolve Peer1').item.json.to }}",
+        "to": "={{ $('Resolve Peer1').item.json.from }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.reply }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3696,
+        1296
+      ],
+      "id": "aeceb754-2413-4048-a3a8-f8212209156b",
+      "name": "Send Handover1",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f2de6466-ac3e-4219-9c75-47a5dc96359f",
+              "leftValue": "={{ $json.handover }}",
+              "rightValue": "false",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3408,
+        736
+      ],
+      "id": "283708e6-60ac-4450-b53a-43b68c17378d",
+      "name": "If5"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter3').item.json.data[1].From }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter3').item.json.data[1].To }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('If5').item.json.reply }}"
+            },
+            {
+              "name": "handover",
+              "value": "={{ $('If5').item.json.handover }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3824,
+        896
+      ],
+      "id": "68d0bd7f-094c-4927-8fdb-851c8fc729cd",
+      "name": "HTTP Request15"
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Filter3').item.json.data[1].To }}",
+        "to": "={{ $('Filter3').item.json.data[1].From }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.reply }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3664,
+        896
+      ],
+      "id": "82d8f6df-6ac5-403c-9d8e-670a13222928",
+      "name": "Send Handover2",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f2de6466-ac3e-4219-9c75-47a5dc96359f",
+              "leftValue": "={{ $json.handover }}",
+              "rightValue": "false",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3408,
+        256
+      ],
+      "id": "1c995610-0294-4abe-b6ad-1e9d026b2f42",
+      "name": "If6"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-domain.example/api/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=to",
+              "value": "={{ $('Filter1').item.json.data[1].From }}"
+            },
+            {
+              "name": "from",
+              "value": "={{ $('Filter1').item.json.data[1].To }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $('Code in JavaScript').item.json.clean_message }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3856,
+        400
+      ],
+      "id": "01e5b6db-b73d-4b5c-a066-94d0366ed175",
+      "name": "HTTP Request16"
+    },
+    {
+      "parameters": {
+        "from": "={{ $('Filter1').item.json.data[1].data.to }}",
+        "to": "={{ $('Filter1').item.json.data[1].data.from }}",
+        "toWhatsapp": true,
+        "message": "={{ $json.clean_message }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        3632,
+        400
+      ],
+      "id": "146005ee-9535-46b5-831f-71ddc6ca700b",
+      "name": "Send Handover3",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolDescription": "Use this tool to find any information about CABCASH including pricing, packages, onboarding, payouts, POS terminals, app features, wallet, bookings, and support details. Always use this tool before answering any CABCASH-related question.",
+        "memoryKey": {
+          "__rl": true,
+          "mode": "list",
+          "value": "vector_store_key"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        3056,
+        1968
+      ],
+      "id": "22bdb380-6436-4dd1-bd6d-4704f4c3498b",
+      "name": "Simple Vector Store"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-embedding-001"
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        3072,
+        2112
+      ],
+      "id": "82ff9015-bc22-4835-99b4-4a70cc2e221e",
+      "name": "Embeddings Google Gemini",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "noData",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -2000,
+        1536
+      ],
+      "id": "cee91e96-c169-4fbd-b2f8-7ef93a954ad9",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whatsapp-bot",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1392,
+        864
+      ],
+      "id": "4451dd11-1e5d-4b99-b61f-f24a2e2e0b1d",
+      "name": "Webhook",
+      "webhookId": "34c3f02e-6e6d-4f68-a1c4-67eebaec530f"
+    },
+    {
+      "parameters": {
+        "updates": [
+          "com.twilio.messaging.inbound-message.received"
+        ]
+      },
+      "type": "n8n-nodes-base.twilioTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1504,
+        1360
+      ],
+      "id": "5e384503-9434-48b5-b563-18c1365760c0",
+      "name": "Twilio Trigger",
+      "webhookId": "ae5e11f5-4585-4e03-9120-c9731935079c",
+      "credentials": {
+        "twilioApi": {
+          "id": "RECONNECT_IN_N8N",
+          "name": "Reconnect credential in n8n"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Normalize Twilio Data": {
+      "main": [
+        [
+          {
+            "node": "Deduplication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplication": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter2",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Resolve Peer1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items1": {
+      "main": [
+        [],
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Items2": {
+      "main": [
+        [],
+        [
+          {
+            "node": "HTTP Request2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Transcribe a recording",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Analyze audio",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Transcribe a recording": {
+      "main": [
+        [
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request2": {
+      "main": [
+        [
+          {
+            "node": "Transcribe a recording1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Analyze video",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Transcribe a recording1": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Analyze an image",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "If2": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Loop Over Items3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Text AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze an image": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze audio": {
+      "main": [
+        [
+          {
+            "node": "Merge2",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Analyze video": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Loop Over Items3": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Code in JavaScript4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs": {
+      "ai_tool": [
+        []
+      ]
+    },
+    "Get a document in Google Docs1": {
+      "ai_tool": [
+        []
+      ]
+    },
+    "Get a document in Google Docs2": {
+      "ai_tool": [
+        []
+      ]
+    },
+    "Code in JavaScript3": {
+      "main": [
+        [
+          {
+            "node": "Filter5",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter6",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Send an SMS/MMS/WhatsApp message": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Image AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs6": {
+      "ai_tool": [
+        [
+          {
+            "node": "Image AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs7": {
+      "ai_tool": [
+        [
+          {
+            "node": "Image AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs8": {
+      "ai_tool": [
+        [
+          {
+            "node": "Image AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter": {
+      "main": [
+        [
+          {
+            "node": "Image AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter1": {
+      "main": [
+        [
+          {
+            "node": "Text AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Filter4",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter3",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an SMS/MMS/WhatsApp message1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript5": {
+      "main": [
+        [
+          {
+            "node": "If4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript4": {
+      "main": [
+        [
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 4
+          },
+          {
+            "node": "HTTP Request13",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Aggregate1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "Aggregate2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript6": {
+      "main": [
+        [
+          {
+            "node": "Filter7",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Filter8",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Video AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs9": {
+      "ai_tool": [
+        [
+          {
+            "node": "Video AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs10": {
+      "ai_tool": [
+        [
+          {
+            "node": "Video AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs11": {
+      "ai_tool": [
+        [
+          {
+            "node": "Video AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript7": {
+      "main": [
+        [
+          {
+            "node": "If5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter3": {
+      "main": [
+        [
+          {
+            "node": "Video AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an SMS/MMS/WhatsApp message2": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request8",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript8": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request9",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge2": {
+      "main": [
+        [
+          {
+            "node": "Aggregate3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate3": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript8",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model4": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Audio AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs12": {
+      "ai_tool": [
+        [
+          {
+            "node": "Audio AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs13": {
+      "ai_tool": [
+        [
+          {
+            "node": "Audio AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get a document in Google Docs14": {
+      "ai_tool": [
+        [
+          {
+            "node": "Audio AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript9": {
+      "main": [
+        [
+          {
+            "node": "If6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter4": {
+      "main": [
+        [
+          {
+            "node": "Audio AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an SMS/MMS/WhatsApp message3": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter5": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter6": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request11",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter7": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter8": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Peer1": {
+      "main": [
+        [
+          {
+            "node": "Fetch History",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch History": {
+      "main": [
+        [
+          {
+            "node": "Build Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Memory": {
+      "main": [
+        [
+          {
+            "node": "Merge3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge3": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Text AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Video AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audio AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If3": {
+      "main": [
+        [
+          {
+            "node": "Send an SMS/MMS/WhatsApp message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Handover",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Handover": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If4": {
+      "main": [
+        [
+          {
+            "node": "Send an SMS/MMS/WhatsApp message1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Handover1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Handover1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request14",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If5": {
+      "main": [
+        [
+          {
+            "node": "Send an SMS/MMS/WhatsApp message2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Handover2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Handover2": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request15",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If6": {
+      "main": [
+        [
+          {
+            "node": "Send an SMS/MMS/WhatsApp message3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Handover3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Handover3": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request16",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Vector Store": {
+      "ai_vectorStore": [
+        []
+      ],
+      "ai_tool": [
+        [
+          {
+            "node": "Text AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Google Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Simple Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond to Webhook": {
+      "main": [
+        []
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Twilio Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "bda1b907-0c33-4fd6-9dfb-002d1393d6d7",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "b92cd1afe936506952638238f60b96f07bd3f242265d5f94b8c225e5b477e059"
+  },
+  "id": "aAkvwatoGwoMu5UB",
+  "tags": []
+}
